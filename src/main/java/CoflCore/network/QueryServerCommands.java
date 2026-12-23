@@ -170,8 +170,7 @@ public class QueryServerCommands {
                 try {
                     int status = con.getResponseCode();
                     if (status >= 300 && status < 500) {
-                        drainAndClose(con.getErrorStream());
-                        throw new HttpStatusException(status);
+                        throw new HttpStatusException(status, readErrorBody(con.getErrorStream()));
                     }
                 } catch (HttpStatusException status) {
                     throw status;
@@ -183,8 +182,7 @@ public class QueryServerCommands {
         }
         int responseCode = con.getResponseCode();
         if (responseCode < 200 || responseCode >= (description ? 300 : 400)) {
-            drainAndClose(con.getErrorStream());
-            throw new HttpStatusException(responseCode);
+            throw new HttpStatusException(responseCode, readErrorBody(con.getErrorStream()));
         }
         ByteArrayOutputStream result = new ByteArrayOutputStream();
         try (InputStream in = new BufferedInputStream(con.getInputStream())) {
@@ -196,23 +194,24 @@ public class QueryServerCommands {
 
     private static class HttpStatusException extends IOException {
         final int status;
-        HttpStatusException(int status) {
-            super("HTTP error code: " + status);
+        HttpStatusException(int status, String body) {
+            super("HTTP error code: " + status + (body.isEmpty() ? "" : " " + body));
             this.status = status;
         }
     }
 
-	// Reads an error stream to EOF and closes it so its socket can be reused (keep-alive). Never
-	// throws - reconnecting on the next request is the harmless fallback if draining fails.
-	private static void drainAndClose(InputStream stream) {
+	// Reads an error stream to EOF and closes it so its socket can be reused (keep-alive). Returns the
+	// start of the body, which says why the server rejected the request. Never throws.
+	private static String readErrorBody(InputStream stream) {
 		if (stream == null)
-			return;
+			return "";
+		ByteArrayOutputStream body = new ByteArrayOutputStream();
 		try (InputStream in = stream) {
 			byte[] buffer = new byte[1024];
-			while (in.read(buffer) != -1) {
-				// discard
-			}
+			for (int length; (length = in.read(buffer)) != -1; )
+				body.write(buffer, 0, Math.min(length, 500 - body.size()));
 		} catch (IOException ignored) {
 		}
+		return new String(body.toByteArray(), StandardCharsets.UTF_8);
 	}
 }
